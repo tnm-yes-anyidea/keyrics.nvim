@@ -36,11 +36,10 @@ Instead of typing boring programming syntax or random quotes, practice your typi
 
 * **Neovim** >= 0.9.0
 
-* **Go** (Golang) installed and available in your system `PATH`
 
 * [Telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
 
-
+* [Plenary.nvim](https://github.com/nvim-lua/plenary.nvim)
 
 ## 📦 Installation
 
@@ -57,12 +56,12 @@ Install using [Lazy.nvim](https://github.com/folke/lazy.nvim).
 ```lua
 return {
     "tnm-yes-anyidea/keyrics.nvim",
-    dependencies = { "nvim-telescope/telescope.nvim" },
+    dependencies = { "nvim-telescope/telescope.nvim", "nvim-lua/plenary.nvim" },
     cmd = "Keyrics",
     config = function()
         require("keyrics")
-        vim.keymap.set("n", "<leader>k", "<cmd>Keyrics<CR>", { desc = "Start Keyrics Typing Test" })
-    end,
+        vim.keymap.set('n', '<leader>k', ':Keyrics<CR>', { noremap = true, silent = true, desc = "Start Keyrics Typing Test" })
+    end
 }
 ```
 
