@@ -4,14 +4,9 @@ local previewers = require("telescope.previewers")
 local conf = require("telescope.config").values
 local actions = require("telescope.actions")
 local action_state = require("telescope.actions.state")
+local backend = require("keyrics.backend")
 
 local uv = vim.uv or vim.loop
-
--- Dynamically resolve the compiled Go binary across Linux, macOS, and Windows
-local script_path = debug.getinfo(1, "S").source:sub(2)
-local plugin_root = vim.fn.fnamemodify(script_path, ":p:h:h")
-local bin_name = vim.fn.has("win32") == 1 and "keyrics.exe" or "keyrics"
-local KEYRICS_BIN = vim.fs.normalize(vim.fs.joinpath(plugin_root, "backend", bin_name))
 
 -- Typr-Style Highlight Groups
 vim.api.nvim_set_hl(0, "KeyricsCorrect", { fg = "#a6e3a1", bold = true })
@@ -119,7 +114,6 @@ local function start_typing_test(mode, song)
     local function render_surrounding_lines()
         if state.idx > #lines then return end
 
-        -- Creates the Typr-style scrolling paragraph effect
         local prev1 = state.idx > 1 and lines[state.idx - 1] or ""
         local next1 = state.idx < #lines and lines[state.idx + 1] or ""
         local next2 = state.idx + 1 < #lines and lines[state.idx + 2] or ""
@@ -128,7 +122,6 @@ local function start_typing_test(mode, song)
         vim.api.nvim_buf_set_lines(buf, 0, 2, false, { "", "  " .. prev1 })
         vim.api.nvim_buf_set_lines(buf, 3, 7, false, { "  " .. next1, "  " .. next2, "  " .. next3, "" })
 
-        -- Dim everything except the active typing line (Line 2)
         vim.api.nvim_buf_add_highlight(buf, ns, "KeyricsTarget", 1, 0, -1)
         vim.api.nvim_buf_add_highlight(buf, ns, "KeyricsTarget", 3, 0, -1)
         vim.api.nvim_buf_add_highlight(buf, ns, "KeyricsTarget", 4, 0, -1)
@@ -140,7 +133,6 @@ local function start_typing_test(mode, song)
         local target = lines[state.idx]
         local full_line = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] or "  "
 
-        -- Protect the 2-space left margin padding
         if #full_line < 2 then
             full_line = "  "
             vim.api.nvim_buf_set_lines(buf, 2, 3, false, { full_line })
@@ -152,7 +144,6 @@ local function start_typing_test(mode, song)
 
         state.line_correct, state.line_errors = 0, 0
 
-        -- Colorize characters in the buffer
         for i = 1, #typed do
             if i <= #target then
                 local ct = target:sub(i, i)
@@ -166,7 +157,6 @@ local function start_typing_test(mode, song)
             end
         end
 
-        -- EOL Virtual Text: Project the un-typed target string right in front of the cursor
         local remaining = target:sub(#typed + 1)
         if #remaining > 0 then
             vim.api.nvim_buf_set_extmark(buf, ns, 2, #full_line, {
@@ -175,7 +165,6 @@ local function start_typing_test(mode, song)
             })
         end
 
-        -- Live Floating HUD
         if mode == 2 then
             local wpm, acc, _ = get_stats()
             local hud = string.format(" %d WPM | %.0f%% ", wpm, acc)
@@ -197,7 +186,6 @@ local function start_typing_test(mode, song)
             return
         end
 
-        -- Reset active line with fresh padding
         vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "  " })
         vim.api.nvim_win_set_cursor(win, { 3, 2 })
 
@@ -205,7 +193,6 @@ local function start_typing_test(mode, song)
         update_active_line()
     end
 
-    -- Initial Setup
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "", "", "  ", "", "", "", "" })
     render_surrounding_lines()
     update_active_line()
@@ -218,7 +205,6 @@ local function start_typing_test(mode, song)
             if not state.start_time then state.start_time = uv.hrtime() end
             update_active_line()
 
-            -- True exact-length auto advance
             local typed = (vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] or "  "):sub(3)
             local target = lines[state.idx]
 
@@ -254,77 +240,62 @@ local function start_typing_test(mode, song)
 end
 
 vim.api.nvim_create_user_command("Keyrics", function()
-    if not uv.fs_stat(KEYRICS_BIN) then
-        vim.notify(
-            "keyrics.nvim: Backend binary not found at " .. KEYRICS_BIN .. ". Run :Lazy build keyrics.nvim (requires Go).",
-            vim.log.levels.ERROR
-        )
-        return
-    end
-
     vim.ui.input({ prompt = "Search LRCLIB (Artist or Song): " }, function(query)
         if not query or query == "" then return end
 
         vim.notify("Fetching data from LRCLIB...", vim.log.levels.INFO)
-        vim.system({ KEYRICS_BIN, query }, { text = true }, function(obj)
-            vim.schedule(function()
-                if obj.code ~= 0 then
-                    vim.notify("Error executing Keyrics backend: " .. (obj.stderr or ""), vim.log.levels.ERROR)
-                    return
-                end
 
-                local ok, data = pcall(vim.json.decode, obj.stdout)
-                if not ok or type(data) ~= "table" or #data == 0 then
-                    vim.notify("No lyrics found.", vim.log.levels.WARN)
-                    return
-                end
+        backend.search_lyrics(query, function(data)
+            if not data or #data == 0 then
+                vim.notify("No lyrics found.", vim.log.levels.WARN)
+                return
+            end
 
-                pickers.new({}, {
-                    prompt_title = "Select Track",
-                    finder = finders.new_table({
-                        results = data,
-                        entry_maker = function(song)
-                            local track = (song.trackName and song.trackName ~= vim.NIL) and song.trackName or "Unknown"
-                            local artist = (song.artistName and song.artistName ~= vim.NIL) and song.artistName or "Unknown"
-                            local display_str = string.format("%s - %s", track, artist)
-                            return { value = song, display = display_str, ordinal = display_str }
+            pickers.new({}, {
+                prompt_title = "Select Track",
+                finder = finders.new_table({
+                    results = data,
+                    entry_maker = function(song)
+                        local track = (song.trackName and song.trackName ~= vim.NIL) and song.trackName or "Unknown"
+                        local artist = (song.artistName and song.artistName ~= vim.NIL) and song.artistName or "Unknown"
+                        local display_str = string.format("%s - %s", track, artist)
+                        return { value = song, display = display_str, ordinal = display_str }
+                    end
+                }),
+                sorter = conf.generic_sorter({}),
+                previewer = previewers.new_buffer_previewer({
+                    title = "Lyrics Preview",
+                    define_preview = function(self, entry, status)
+                        local text = entry.value.plainLyrics or "No lyrics available."
+                        local prev_lines = vim.split(text, "\r?\n")
+                        vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, prev_lines)
+                        vim.bo[self.state.bufnr].wrap = true
+                    end
+                }),
+                attach_mappings = function(prompt_bufnr, map)
+                    actions.select_default:replace(function()
+                        local selection = action_state.get_selected_entry()
+                        if not selection then return end
+
+                        actions.close(prompt_bufnr)
+                        local song = selection.value
+                        local track_title = (song.trackName and song.trackName ~= vim.NIL) and song.trackName or "Track"
+                        local opts = { "1. Normal Typing", "2. Endurance Mode (Live Pacing)" }
+
+                        if song.syncedLyrics and song.syncedLyrics ~= vim.NIL and song.syncedLyrics ~= "" then
+                            table.insert(opts, "3. Synced Typing (LRC Rhythm)")
                         end
-                    }),
-                    sorter = conf.generic_sorter({}),
-                    previewer = previewers.new_buffer_previewer({
-                        title = "Lyrics Preview",
-                        define_preview = function(self, entry, status)
-                            local text = entry.value.plainLyrics or "No lyrics available."
-                            local prev_lines = vim.split(text, "\r?\n")
-                            vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, prev_lines)
-                            vim.bo[self.state.bufnr].wrap = true
-                        end
-                    }),
-                    attach_mappings = function(prompt_bufnr, map)
-                        actions.select_default:replace(function()
-                            local selection = action_state.get_selected_entry()
-                            if not selection then return end
 
-                            actions.close(prompt_bufnr)
-                            local song = selection.value
-                            local track_title = (song.trackName and song.trackName ~= vim.NIL) and song.trackName or "Track"
-                            local opts = { "1. Normal Typing", "2. Endurance Mode (Live Pacing)" }
-
-                            if song.syncedLyrics and song.syncedLyrics ~= vim.NIL then
-                                table.insert(opts, "3. Synced Typing (LRC Rhythm)")
+                        vim.ui.select(opts, { prompt = "Mode for " .. track_title }, function(choice)
+                            if choice then
+                                local mode = tonumber(choice:sub(1, 1))
+                                start_typing_test(mode, song)
                             end
-
-                            vim.ui.select(opts, { prompt = "Mode for " .. track_title }, function(choice)
-                                if choice then
-                                    local mode = tonumber(choice:sub(1, 1))
-                                    start_typing_test(mode, song)
-                                end
-                            end)
                         end)
-                        return true
-                    end,
-                }):find()
-            end)
+                    end)
+                    return true
+                end,
+            }):find()
         end)
     end)
 end, {})
